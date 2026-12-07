@@ -146,7 +146,13 @@ public class GoogleDriveService
 
     // ── Drive API ────────────────────────────────────────────────────────
 
-    public async Task<string> CreateCaseFolderAsync(string folderName, CancellationToken ct = default)
+    // La carpeta del caso ya no cuelga directo de la raíz: cuelga de una
+    // subcarpeta por demandante (banco) dentro de la raíz, p.ej.
+    // "AbogApp2 - Casos/Davivienda/#12 . Juan Pérez". Esa subcarpeta se
+    // busca por nombre y se crea si no existe (igual criterio que la raíz
+    // misma, ver FindOrCreateRootFolderAsync). Esto solo aplica a carpetas
+    // nuevas: las que ya existían de antes del cambio no se reubican solas.
+    public async Task<string> CreateCaseFolderAsync(string folderName, string demandanteName, CancellationToken ct = default)
     {
         var conn = await _db.GoogleDriveConnections.FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException("No hay ninguna cuenta de Google Drive conectada. Un administrador debe conectarla primero.");
@@ -154,11 +160,13 @@ public class GoogleDriveService
             throw new InvalidOperationException("La cuenta conectada no tiene carpeta raíz creada todavía. Reconecta la cuenta desde Seguridad → Google Drive.");
 
         var client = await GetClientAsync(ct);
+        var demandanteFolderId = await FindOrCreateChildFolderAsync(client, conn.RootFolderId, demandanteName, ct);
+
         var metadata = new DriveFile
         {
             Name = folderName,
             MimeType = "application/vnd.google-apps.folder",
-            Parents = [conn.RootFolderId]
+            Parents = [demandanteFolderId]
         };
 
         var request = client.Files.Create(metadata);
@@ -166,6 +174,28 @@ public class GoogleDriveService
 
         var folder = await request.ExecuteAsync(ct);
         return folder.Id;
+    }
+
+    private static async Task<string> FindOrCreateChildFolderAsync(DriveService client, string parentId, string name, CancellationToken ct)
+    {
+        var safeName = name.Replace("'", "\\'");
+        var search = client.Files.List();
+        search.Q = $"name = '{safeName}' and mimeType = 'application/vnd.google-apps.folder' and '{parentId}' in parents and trashed = false";
+        search.Fields = "files(id)";
+        var existingFolders = await search.ExecuteAsync(ct);
+        if (existingFolders.Files.Count > 0)
+            return existingFolders.Files[0].Id;
+
+        var metadata = new DriveFile
+        {
+            Name = name,
+            MimeType = "application/vnd.google-apps.folder",
+            Parents = [parentId]
+        };
+        var create = client.Files.Create(metadata);
+        create.Fields = "id";
+        var created = await create.ExecuteAsync(ct);
+        return created.Id;
     }
 
     // Clave de la property privada (ver docs de Drive API) donde se guarda el

@@ -21,6 +21,8 @@ public record CaseDto(
     string? FolderNumber,
     string? DriveFolderId,
     string? DriveFolderUrl,
+    Guid? CoordinatorId,
+    string? CoordinatorName,
     ProcessInfoDto Process,
     List<PartyInfoDto> PartiesInfo,
     FinancialInfoDto? FinancialInfo,
@@ -35,6 +37,7 @@ public record CaseDto(
 public record CreateCaseRequest(
     string DemandanteRoleId,
     string? FolderNumber,
+    Guid? CoordinatorId,
     ProcessInfoDto Process,
     List<PartyInfoDto> PartiesInfo,
     FinancialInfoDto? FinancialInfo,
@@ -46,6 +49,7 @@ public record CreateCaseRequest(
 
 public record UpdateCaseRequest(
     string DemandanteRoleId,
+    Guid? CoordinatorId,
     ProcessInfoDto Process,
     List<PartyInfoDto> PartiesInfo,
     FinancialInfoDto? FinancialInfo,

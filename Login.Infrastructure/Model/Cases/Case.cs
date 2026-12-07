@@ -1,4 +1,5 @@
 using Login.Infrastructure.Data.Identity;
+using Login.Infrastructure.Model.Parametros;
 
 namespace Login.Infrastructure.Model.Cases;
 
@@ -9,6 +10,12 @@ public class Case
 
     public string DemandanteRoleId { get; set; } = null!;
     public AppRole DemandanteRole { get; set; } = null!;
+
+    // Solo aplica a casos de restitución del demandante Davivienda (ver
+    // CasesController/case-create.ts) — por eso es opcional, el resto de
+    // casos nunca lo usan.
+    public Guid? CoordinatorId { get; set; }
+    public Coordinador? Coordinator { get; set; }
 
     // Número de carpeta física del despacho. Solo se fija al crear el caso
     // (CreateCaseRequest) — UpdateCaseRequest no lo incluye a propósito, así

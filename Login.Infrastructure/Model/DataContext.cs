@@ -17,6 +17,7 @@
         public DbSet<TipoObligacion> TiposObligacion => Set<TipoObligacion>();
         public DbSet<TipoProceso> TiposProceso => Set<TipoProceso>();
         public DbSet<Juzgado> Juzgado => Set<Juzgado>();
+        public DbSet<Coordinador> Coordinadores => Set<Coordinador>();
 
         public DbSet<Case> Cases => Set<Case>();
         public DbSet<GoogleDriveConnection> GoogleDriveConnections => Set<GoogleDriveConnection>();
@@ -72,6 +73,16 @@
                 b.ToTable("Juzgado");
                 b.Property(x => x.Name).HasMaxLength(150).IsRequired();
                 b.Property(x => x.City).HasMaxLength(70);
+                b.Property(x => x.Description).HasMaxLength(500);
+                b.Property(x => x.Active).HasDefaultValue(true);
+                b.Property(x => x.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+                b.HasIndex(x => x.Name).IsUnique();
+            });
+
+            builder.Entity<Coordinador>(b =>
+            {
+                b.ToTable("Coordinador");
+                b.Property(x => x.Name).HasMaxLength(150).IsRequired();
                 b.Property(x => x.Description).HasMaxLength(500);
                 b.Property(x => x.Active).HasDefaultValue(true);
                 b.Property(x => x.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
@@ -160,6 +171,9 @@
 
                 b.HasOne(x => x.DemandanteRole).WithMany().HasForeignKey(x => x.DemandanteRoleId).OnDelete(DeleteBehavior.Restrict);
                 b.HasIndex(x => x.DemandanteRoleId);
+
+                b.HasOne(x => x.Coordinator).WithMany().HasForeignKey(x => x.CoordinatorId).OnDelete(DeleteBehavior.Restrict);
+                b.HasIndex(x => x.CoordinatorId);
             });
 
             builder.Entity<CaseParty>(b =>

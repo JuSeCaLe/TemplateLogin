@@ -7,9 +7,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Login.WebApi.Controllers;
 
+// Lectura abierta a cualquier usuario autenticado: el formulario de creación
+// de casos (case-create.ts) necesita este catálogo para TODOS los usuarios,
+// no solo administradores (ej. un usuario con rol-demandante creando un
+// caso). Solo las operaciones de escritura quedan restringidas a r-admin.
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "r-admin")]
+[Authorize]
 public class JuzgadosController : ControllerBase
 {
     private readonly DataContext _db;
@@ -31,6 +35,7 @@ public class JuzgadosController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Roles = "r-admin")]
     public async Task<ActionResult<CourtDto>> Create(CreateCourtRequest req)
     {
         var name = req.Name.Trim();
@@ -53,6 +58,7 @@ public class JuzgadosController : ControllerBase
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Roles = "r-admin")]
     public async Task<IActionResult> Update(Guid id, UpdateCourtRequest req)
     {
         var entity = await _db.Juzgado.FindAsync(id);
@@ -72,6 +78,7 @@ public class JuzgadosController : ControllerBase
     }
 
     [HttpPatch("{id:guid}/toggle-active")]
+    [Authorize(Roles = "r-admin")]
     public async Task<IActionResult> ToggleActive(Guid id)
     {
         var entity = await _db.Juzgado.FindAsync(id);
@@ -83,6 +90,7 @@ public class JuzgadosController : ControllerBase
     }
 
     [HttpDelete("{id:guid}")]
+    [Authorize(Roles = "r-admin")]
     public async Task<IActionResult> Delete(Guid id)
     {
         var entity = await _db.Juzgado.FindAsync(id);

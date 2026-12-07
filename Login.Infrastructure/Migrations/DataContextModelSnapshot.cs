@@ -157,6 +157,9 @@ namespace Login.Infrastructure.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<Guid?>("CoordinatorId")
+                        .HasColumnType("char(36)");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("datetime(6)")
@@ -174,6 +177,8 @@ namespace Login.Infrastructure.Migrations
                         .HasColumnType("longtext");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CoordinatorId");
 
                     b.HasIndex("DemandanteRoleId");
 
@@ -408,6 +413,39 @@ namespace Login.Infrastructure.Migrations
                     b.ToTable("MemorialTemplate", (string)null);
                 });
 
+            modelBuilder.Entity("Login.Infrastructure.Model.Parametros.Coordinador", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<bool>("Active")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime(6)")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("Coordinador", (string)null);
+                });
+
             modelBuilder.Entity("Login.Infrastructure.Model.Parametros.Juzgado", b =>
                 {
                     b.Property<Guid>("Id")
@@ -620,6 +658,11 @@ namespace Login.Infrastructure.Migrations
 
             modelBuilder.Entity("Login.Infrastructure.Model.Cases.Case", b =>
                 {
+                    b.HasOne("Login.Infrastructure.Model.Parametros.Coordinador", "Coordinator")
+                        .WithMany()
+                        .HasForeignKey("CoordinatorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Login.Infrastructure.Data.Identity.AppRole", "DemandanteRole")
                         .WithMany()
                         .HasForeignKey("DemandanteRoleId")
@@ -838,6 +881,8 @@ namespace Login.Infrastructure.Migrations
                     b.Navigation("Auction");
 
                     b.Navigation("Closure");
+
+                    b.Navigation("Coordinator");
 
                     b.Navigation("DemandanteRole");
 

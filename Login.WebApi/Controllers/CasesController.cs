@@ -74,7 +74,7 @@ public class CasesController : ControllerBase
         [
             "Nombre demandado", "Cédula demandado", "Obligaciones", "Capital",
             "Fecha presentación demanda", "Juzgado", "Radicación", "Tipo de proceso",
-            "Etapa actual", "Observaciones"
+            "Etapa actual", "Observaciones", "Coordinador"
         ];
         for (var i = 0; i < headers.Length; i++)
             sheet.Cell(1, i + 1).Value = headers[i];
@@ -110,6 +110,7 @@ public class CasesController : ControllerBase
             sheet.Cell(row, 8).Value = c.Process.ProcessType;
             sheet.Cell(row, 9).Value = currentStage;
             sheet.Cell(row, 10).Value = observations;
+            sheet.Cell(row, 11).Value = c.Coordinator?.Name ?? "";
             row++;
         }
 
@@ -167,6 +168,23 @@ public class CasesController : ControllerBase
         ApplyUpdate(entity, req);
         await _db.SaveChangesAsync();
         return Ok(ToDto(entity));
+    }
+
+    // Borra el caso (y en cascada sus Parties/ProcessStages/ProceduralNotes,
+    // ver DataContext). No toca la carpeta de Google Drive asociada — los
+    // documentos del proceso se preservan aunque el registro del caso
+    // desaparezca, igual que al borrar un documento suelto se manda a la
+    // papelera en vez de destruirlo (ver DeleteDriveFile).
+    [HttpDelete("{id:int}")]
+    [Authorize(Roles = "r-admin")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var entity = await FindCase(id);
+        if (entity is null) return NotFound();
+
+        _db.Cases.Remove(entity);
+        await _db.SaveChangesAsync();
+        return NoContent();
     }
 
     [HttpPost("{id:int}/stages")]
@@ -353,7 +371,8 @@ public class CasesController : ControllerBase
             folderName = string.IsNullOrWhiteSpace(defendantName) ? label : $"{label} - {defendantName}";
         }
 
-        entity.DriveFolderId = await _drive.CreateCaseFolderAsync(folderName);
+        var demandanteName = entity.DemandanteRole?.Name ?? "Sin demandante";
+        entity.DriveFolderId = await _drive.CreateCaseFolderAsync(folderName, demandanteName);
         await _db.SaveChangesAsync();
     }
 
@@ -364,6 +383,7 @@ public class CasesController : ControllerBase
     private IQueryable<Case> QueryWithIncludes() =>
         _db.Cases
             .Include(c => c.DemandanteRole)
+            .Include(c => c.Coordinator)
             .Include(c => c.Parties)
             .Include(c => c.ProcessStages)
             .Include(c => c.ProceduralNotes);
@@ -452,6 +472,7 @@ public class CasesController : ControllerBase
     {
         DemandanteRoleId = req.DemandanteRoleId,
         FolderNumber = req.FolderNumber?.Trim(),
+        CoordinatorId = req.CoordinatorId,
         Process = MapProcess(req.Process),
         FinancialInfo = MapFinancial(req.FinancialInfo),
         Measures = MapMeasures(req.Measures),
@@ -464,6 +485,7 @@ public class CasesController : ControllerBase
     private static void ApplyUpdate(Case entity, UpdateCaseRequest req)
     {
         entity.DemandanteRoleId = req.DemandanteRoleId;
+        entity.CoordinatorId = req.CoordinatorId;
 
         entity.Process.Radicado = req.Process.Radicado?.Trim() ?? "";
         entity.Process.ProcessType = req.Process.ProcessType.Trim();
@@ -516,6 +538,8 @@ public class CasesController : ControllerBase
         c.FolderNumber,
         c.DriveFolderId,
         c.DriveFolderId is null ? null : DriveFolderUrl(c.DriveFolderId),
+        c.CoordinatorId,
+        c.Coordinator?.Name,
         new ProcessInfoDto(c.Process.Radicado, c.Process.ProcessType, c.Process.Court, c.Process.City, c.Process.FiledAt),
         c.Parties.Select(p => new PartyInfoDto(p.Person, p.ProcessRole)).ToList(),
         c.FinancialInfo is null ? null : new FinancialInfoDto(c.FinancialInfo.Capital, c.FinancialInfo.Obligations, c.FinancialInfo.FngFag, c.FinancialInfo.PaymentAgreement, c.FinancialInfo.PortfolioSale),
