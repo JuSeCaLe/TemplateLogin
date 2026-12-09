@@ -14,6 +14,49 @@ public static class CatalogSeeder
         await db.SaveChangesAsync();
     }
 
+    // SeedAsync solo corre una vez (BD vacía), así que una BD ya sembrada
+    // (dev o cualquier instalación ya desplegada) nunca recibe las etapas que
+    // se agreguen después acá. Este método sí corre en cada arranque y solo
+    // agrega lo que falte por nombre, sin duplicar ni tocar lo demás — así el
+    // módulo de Insolvencias llega también a instalaciones existentes.
+    public static async Task EnsureInsolvenciaUpdatesAsync(DataContext db)
+    {
+        var insolvencia = await db.CatalogProcessTypes
+            .Include(p => p.Stages).ThenInclude(s => s.SubStages)
+            .FirstOrDefaultAsync(p => p.Name == "INSOLVENCIA");
+
+        if (insolvencia is null) return;
+
+        bool StageExists(string name) =>
+            insolvencia.Stages.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        if (!StageExists("IMPULSO PROCESAL"))
+            insolvencia.Stages.Add(S("IMPULSO PROCESAL"));
+
+        if (!StageExists("ESTADO NEGOCIACIÓN DE DEUDAS"))
+            insolvencia.Stages.Add(S("ESTADO NEGOCIACIÓN DE DEUDAS",
+                "PAGADO",
+                "PAGADO CON VERIFICACIÓN PENDIENTE",
+                "CANCELADO",
+                "VIGENTE",
+                "PAGO FUTURO",
+                "INCUMPLIDO"));
+
+        foreach (var stageName in new[] { "LIQUIDACIÓN PATRIMONIAL", "LIQUIDACIÓN PATRIMONIAL DIRECTA" })
+        {
+            var stage = insolvencia.Stages.FirstOrDefault(s => string.Equals(s.Name, stageName, StringComparison.OrdinalIgnoreCase));
+            if (stage is null) continue;
+
+            foreach (var subName in new[] { "OTROS AUTOS", "IMPULSO PROCESAL" })
+            {
+                if (!stage.SubStages.Any(s => string.Equals(s.Name, subName, StringComparison.OrdinalIgnoreCase)))
+                    stage.SubStages.Add(new CatalogSubStage { Name = subName });
+            }
+        }
+
+        await db.SaveChangesAsync();
+    }
+
     static CatalogStage S(string name, params string[] subs) => new()
     {
         Name = name,
@@ -130,7 +173,9 @@ public static class CatalogSeeder
                     "SOLICITUD TRASLADO AL INVENTARIO",
                     "SOLICITUD APROBAR INVENTARIO",
                     "SOLICITUD PROYECTO DE ADJUDICACIÓN",
-                    "ACUERDO BILATERAL"),
+                    "ACUERDO BILATERAL",
+                    "OTROS AUTOS",
+                    "IMPULSO PROCESAL"),
                 S("LIQUIDACIÓN PATRIMONIAL DIRECTA",
                     "ADMITE APERTURA",
                     "PRESENTACIÓN DE CRÉDITOS",
@@ -161,7 +206,9 @@ public static class CatalogSeeder
                     "CONTABILIZACIÓN DE BIENES ADJUDICADOS",
                     "LIQUIDACIÓN EN CERO",
                     "RENDICION DE CUENTAS FINALES",
-                    "ACUERDO BILATERAL"),
+                    "ACUERDO BILATERAL",
+                    "OTROS AUTOS",
+                    "IMPULSO PROCESAL"),
                 S("VENTA DE CARTERA INDIVIDUAL",
                     "OFERTA COMPRA DE CARTERA",
                     "DECISION COMITÉ"),
@@ -175,6 +222,14 @@ public static class CatalogSeeder
                     "NOTIFICACIÓN ACCION DE TUTELA BBVA",
                     "RESPUESTA A TUTELA",
                     "FALLO TUTELA"),
+                S("IMPULSO PROCESAL"),
+                S("ESTADO NEGOCIACIÓN DE DEUDAS",
+                    "PAGADO",
+                    "PAGADO CON VERIFICACIÓN PENDIENTE",
+                    "CANCELADO",
+                    "VIGENTE",
+                    "PAGO FUTURO",
+                    "INCUMPLIDO"),
             ]
         },
         new()

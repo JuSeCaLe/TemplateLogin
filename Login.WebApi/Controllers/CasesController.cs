@@ -32,10 +32,12 @@ public class CasesController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<CaseDto>>> GetAll()
+    public async Task<ActionResult<IEnumerable<CaseDto>>> GetAll([FromQuery] bool onlyInsolvencia = false)
     {
         var auth = await GetAuthContextAsync();
-        var cases = await AuthorizedQuery(auth).OrderByDescending(c => c.CreatedAt).ToListAsync();
+        if (onlyInsolvencia && !CanAccessInsolvenciaModule(auth)) return Forbid();
+
+        var cases = await AuthorizedListQuery(auth, onlyInsolvencia).OrderByDescending(c => c.CreatedAt).ToListAsync();
         return Ok(cases.Select(ToDto));
     }
 
@@ -47,11 +49,13 @@ public class CasesController : ControllerBase
     }
 
     [HttpGet("search")]
-    public async Task<ActionResult<IEnumerable<CaseDto>>> Search([FromQuery] string radicado)
+    public async Task<ActionResult<IEnumerable<CaseDto>>> Search([FromQuery] string radicado, [FromQuery] bool onlyInsolvencia = false)
     {
         var term = radicado.Trim();
         var auth = await GetAuthContextAsync();
-        var cases = await AuthorizedQuery(auth)
+        if (onlyInsolvencia && !CanAccessInsolvenciaModule(auth)) return Forbid();
+
+        var cases = await AuthorizedListQuery(auth, onlyInsolvencia)
             .Where(c => c.Process.Radicado.Contains(term))
             .ToListAsync();
         return Ok(cases.Select(ToDto));
@@ -60,10 +64,12 @@ public class CasesController : ControllerBase
     // Mismo criterio de autorización que GetAll: admin exporta todo, un
     // usuario con rol(es)-demandante solo exporta sus propios casos.
     [HttpGet("export")]
-    public async Task<IActionResult> Export()
+    public async Task<IActionResult> Export([FromQuery] bool onlyInsolvencia = false)
     {
         var auth = await GetAuthContextAsync();
-        var cases = await AuthorizedQuery(auth)
+        if (onlyInsolvencia && !CanAccessInsolvenciaModule(auth)) return Forbid();
+
+        var cases = await AuthorizedListQuery(auth, onlyInsolvencia)
             .OrderBy(c => c.Process.Radicado)
             .ToListAsync();
 
@@ -148,6 +154,8 @@ public class CasesController : ControllerBase
         var auth = await GetAuthContextAsync();
         if (!IsDemandanteAllowed(auth, req.DemandanteRoleId))
             return Forbid();
+        if (IsInsolvenciaType(req.Process.ProcessType) && !CanAccessInsolvenciaModule(auth))
+            return Forbid();
 
         var entity = BuildEntity(req);
         _db.Cases.Add(entity);
@@ -160,6 +168,8 @@ public class CasesController : ControllerBase
     {
         var auth = await GetAuthContextAsync();
         if (!IsDemandanteAllowed(auth, req.DemandanteRoleId))
+            return Forbid();
+        if (IsInsolvenciaType(req.Process.ProcessType) && !CanAccessInsolvenciaModule(auth))
             return Forbid();
 
         var entity = await FindCase(id);
@@ -420,15 +430,34 @@ public class CasesController : ControllerBase
         return new AuthContext(false, assigned.Count > 0, activeIds);
     }
 
+    // "Insolvencias" es un módulo nuevo, aparte: solo lo ven el admin o
+    // quien tenga el rol r-insolvencias (creado a mano en Seguridad > Roles,
+    // sin marcar "Es demandante" — no es un banco). Fuera de ese módulo, un
+    // caso de tipo INSOLVENCIA nunca aparece en Casos/Dashboard salvo para
+    // el admin.
+    private const string InsolvenciaProcessTypeName = "INSOLVENCIA";
+    private const string InsolvenciaRoleName = "r-insolvencias";
+
+    private bool CanAccessInsolvenciaModule(AuthContext auth) =>
+        auth.IsAdmin || User.IsInRole(InsolvenciaRoleName);
+
+    // Un usuario cuyo único acceso es r-insolvencias (sin ser admin ni tener
+    // ningún rol-demandante asignado) no debe caer en el "staff interno ve
+    // todo" de ApplyDemandanteFilter — su acceso es exclusivamente el módulo
+    // Insolvencias, nunca Casos/Dashboard "normales".
+    private bool IsInsolvenciaOnlyUser(AuthContext auth) =>
+        !auth.IsAdmin && User.IsInRole(InsolvenciaRoleName) && !auth.HasAnyDemandanteRole;
+
+    private static bool IsInsolvenciaType(string? processType) =>
+        string.Equals(processType?.Trim(), InsolvenciaProcessTypeName, StringComparison.OrdinalIgnoreCase);
+
     // r-admin ve todos los casos. Un usuario con rol(es)-demandante solo ve los
     // casos de su(s) rol(es) activos (resuelto en vivo, ver arriba) — si todos
     // sus roles-demandante están inactivos, no ve ningún caso. Un usuario sin
     // ningún rol-demandante (ej. r-user genérico) no se filtra, preservando el
     // comportamiento previo para staff interno.
-    private IQueryable<Case> AuthorizedQuery(AuthContext auth)
+    private IQueryable<Case> ApplyDemandanteFilter(IQueryable<Case> query, AuthContext auth)
     {
-        var query = QueryWithIncludes();
-
         if (auth.IsAdmin || !auth.HasAnyDemandanteRole)
             return query;
 
@@ -436,6 +465,58 @@ public class CasesController : ControllerBase
             return query.Where(c => false);
 
         return query.Where(BuildDemandanteFilter(auth.DemandanteIds));
+    }
+
+    // Usado por GetAll/Search/Export (listados). Con onlyInsolvencia=true
+    // (módulo Insolvencias) solo trae esos casos; sin eso (Casos/Dashboard
+    // de siempre) el admin sigue viendo todo mezclado como hoy, pero
+    // cualquier otro usuario nunca ve ahí los casos de Insolvencia.
+    private IQueryable<Case> AuthorizedListQuery(AuthContext auth, bool onlyInsolvencia)
+    {
+        var query = QueryWithIncludes();
+
+        if (onlyInsolvencia)
+        {
+            query = query.Where(c => c.Process.ProcessType == InsolvenciaProcessTypeName);
+        }
+        else if (auth.IsAdmin)
+        {
+            // sin cambios: el admin sigue viendo todo mezclado.
+        }
+        else if (IsInsolvenciaOnlyUser(auth))
+        {
+            // Nada en el Casos/Dashboard "normal" — su único acceso es
+            // /insolvencias (onlyInsolvencia=true, más arriba).
+            query = query.Where(c => false);
+        }
+        else
+        {
+            query = query.Where(c => c.Process.ProcessType != InsolvenciaProcessTypeName);
+        }
+
+        return ApplyDemandanteFilter(query, auth);
+    }
+
+    // Usado por FindCase (un caso puntual por id: ver/editar/etapas/notas/
+    // documentos). A diferencia del listado, acá alcanza con poder acceder
+    // al módulo de Insolvencias (admin o r-insolvencias) para abrir ese caso
+    // puntual, aunque no vaya a aparecer en el Casos "mezclado".
+    private IQueryable<Case> AuthorizedDetailQuery(AuthContext auth)
+    {
+        var query = QueryWithIncludes();
+
+        if (!CanAccessInsolvenciaModule(auth))
+        {
+            query = query.Where(c => c.Process.ProcessType != InsolvenciaProcessTypeName);
+        }
+        else if (IsInsolvenciaOnlyUser(auth))
+        {
+            // Puede abrir un caso puntual de Insolvencia (vía el módulo
+            // dedicado), nunca uno de otro tipo de proceso aunque conozca el id.
+            query = query.Where(c => c.Process.ProcessType == InsolvenciaProcessTypeName);
+        }
+
+        return ApplyDemandanteFilter(query, auth);
     }
 
     // OR explícito (en vez de demandanteIds.Contains(c.DemandanteRoleId)) por
@@ -465,7 +546,7 @@ public class CasesController : ControllerBase
     private async Task<Case?> FindCase(int id)
     {
         var auth = await GetAuthContextAsync();
-        return await AuthorizedQuery(auth).FirstOrDefaultAsync(c => c.Id == id);
+        return await AuthorizedDetailQuery(auth).FirstOrDefaultAsync(c => c.Id == id);
     }
 
     private static Case BuildEntity(CreateCaseRequest req) => new()

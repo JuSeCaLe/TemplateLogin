@@ -359,6 +359,7 @@ static async Task RunStartupTasksAsync(IServiceProvider services)
         }
 
         await CatalogSeeder.SeedAsync(db);
+        await CatalogSeeder.EnsureInsolvenciaUpdatesAsync(db);
 
         // Plantillas de memoriales heredadas de antes del módulo admin
         // (Templates/Memoriales + MemorialGenerationService): se siembran o
