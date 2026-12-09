@@ -181,6 +181,18 @@ public class MemorialsController : ControllerBase
 
     public readonly record struct AuthContext(bool IsAdmin, bool HasAnyDemandanteRole, string[] DemandanteIds);
 
+    private const string InsolvenciaProcessTypeName = "INSOLVENCIA";
+    private const string InsolvenciaRoleName = "r-insolvencias";
+
+    private bool CanAccessInsolvenciaModule(AuthContext auth) =>
+        auth.IsAdmin || User.IsInRole(InsolvenciaRoleName);
+
+    // Mismo caso que en CasesController: un usuario cuyo único acceso es
+    // r-insolvencias no debe poder generar memoriales de casos que no sean
+    // de Insolvencia.
+    private bool IsInsolvenciaOnlyUser(AuthContext auth) =>
+        !auth.IsAdmin && User.IsInRole(InsolvenciaRoleName) && !auth.HasAnyDemandanteRole;
+
     // Duplica el criterio de CasesController.GetAuthContextAsync — ver ahí
     // el porqué (resolución en vivo contra la BD, no contra el JWT).
     private async Task<AuthContext> GetAuthContextAsync()
@@ -205,6 +217,15 @@ public class MemorialsController : ControllerBase
     private IQueryable<Case> AuthorizedQuery(AuthContext auth)
     {
         var query = QueryWithIncludes();
+
+        if (!CanAccessInsolvenciaModule(auth))
+        {
+            query = query.Where(c => c.Process.ProcessType != InsolvenciaProcessTypeName);
+        }
+        else if (IsInsolvenciaOnlyUser(auth))
+        {
+            query = query.Where(c => c.Process.ProcessType == InsolvenciaProcessTypeName);
+        }
 
         if (auth.IsAdmin || !auth.HasAnyDemandanteRole)
             return query;

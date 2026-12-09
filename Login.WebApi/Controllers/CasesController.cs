@@ -41,6 +41,32 @@ public class CasesController : ControllerBase
         return Ok(cases.Select(ToDto));
     }
 
+    // Resuelve el rol-demandante (banco) al que deben quedar anclados los
+    // casos de Insolvencia como Demandado (ver case-create.ts). Se busca
+    // por nombre en vez de un id fijo porque el id lo genera cada ambiente
+    // al crear el rol (Seguridad > Roles, marcado como Demandante).
+    [HttpGet("insolvencia-bank-role")]
+    public async Task<ActionResult<object>> GetInsolvenciaBankRole()
+    {
+        var auth = await GetAuthContextAsync();
+        if (!CanAccessInsolvenciaModule(auth)) return Forbid();
+
+        var role = await _db.Roles
+            .Where(r => r.IsDemandante && r.Active && r.Name != null && r.Name.Contains("BBVA"))
+            .OrderBy(r => r.Name)
+            .FirstOrDefaultAsync();
+
+        if (role is null)
+        {
+            return NotFound(new
+            {
+                message = "No existe un rol-demandante con \"BBVA\" en el nombre. Créelo en Seguridad > Roles (marcado como Demandante) antes de crear casos de Insolvencia."
+            });
+        }
+
+        return Ok(new { id = role.Id, name = role.Name });
+    }
+
     [HttpGet("{id:int}")]
     public async Task<ActionResult<CaseDto>> GetById(int id)
     {
@@ -78,7 +104,7 @@ public class CasesController : ControllerBase
 
         string[] headers =
         [
-            "Nombre demandado", "Cédula demandado", "Obligaciones", "Capital",
+            "Demandante", "Documento demandante", "Nombre demandado", "Cédula demandado", "Obligaciones", "Capital",
             "Fecha presentación demanda", "Juzgado", "Radicación", "Tipo de proceso",
             "Etapa actual", "Observaciones", "Coordinador"
         ];
@@ -89,7 +115,9 @@ public class CasesController : ControllerBase
         var row = 2;
         foreach (var c in cases)
         {
-            var defendant = c.Parties.FirstOrDefault(p => p.ProcessRole == "DEMANDADO");
+            var (demandanteName, demandanteDocument) = GetDemandanteInfo(c);
+
+            var defendant = GetClientParty(c);
             var (name, document) = ParseDefendant(defendant?.Person);
 
             var lastStage = c.ProcessStages.OrderByDescending(s => s.Id).FirstOrDefault();
@@ -106,17 +134,19 @@ public class CasesController : ControllerBase
                 .OrderBy(s => s.Id)
                 .Select(s => $"[{s.CreatedAt}] {s.Observation}"));
 
-            sheet.Cell(row, 1).Value = name;
-            sheet.Cell(row, 2).Value = document;
-            sheet.Cell(row, 3).Value = c.FinancialInfo?.Obligations ?? "";
-            sheet.Cell(row, 4).Value = c.FinancialInfo?.Capital ?? 0;
-            sheet.Cell(row, 5).Value = c.Process.FiledAt ?? "";
-            sheet.Cell(row, 6).Value = c.Process.Court;
-            sheet.Cell(row, 7).Value = c.Process.Radicado;
-            sheet.Cell(row, 8).Value = c.Process.ProcessType;
-            sheet.Cell(row, 9).Value = currentStage;
-            sheet.Cell(row, 10).Value = observations;
-            sheet.Cell(row, 11).Value = c.Coordinator?.Name ?? "";
+            sheet.Cell(row, 1).Value = demandanteName;
+            sheet.Cell(row, 2).Value = demandanteDocument;
+            sheet.Cell(row, 3).Value = name;
+            sheet.Cell(row, 4).Value = document;
+            sheet.Cell(row, 5).Value = c.FinancialInfo?.Obligations ?? "";
+            sheet.Cell(row, 6).Value = c.FinancialInfo?.Capital ?? 0;
+            sheet.Cell(row, 7).Value = c.Process.FiledAt ?? "";
+            sheet.Cell(row, 8).Value = c.Process.Court;
+            sheet.Cell(row, 9).Value = c.Process.Radicado;
+            sheet.Cell(row, 10).Value = c.Process.ProcessType;
+            sheet.Cell(row, 11).Value = currentStage;
+            sheet.Cell(row, 12).Value = observations;
+            sheet.Cell(row, 13).Value = c.Coordinator?.Name ?? "";
             row++;
         }
 
@@ -146,6 +176,37 @@ public class CasesController : ControllerBase
             2 => (parts[0], parts[1]),
             _ => (parts[0], "")
         };
+    }
+
+    private static (string Name, string Type, string Document) ParsePerson(string? person)
+    {
+        if (string.IsNullOrWhiteSpace(person)) return ("", "", "");
+
+        var parts = person.Split('|').Select(p => p.Trim()).ToArray();
+        return parts.Length switch
+        {
+            >= 3 => (parts[0], parts[1], parts[2]),
+            2 => (parts[0], "", parts[1]),
+            _ => (parts[0], "", "")
+        };
+    }
+
+    // El Demandante "legal" es el banco (DemandanteRole) en los procesos
+    // normales, o el cliente (Parties DEMANDANTE) en Insolvencia, donde los
+    // roles quedan invertidos (ver GetClientParty). El documento solo se
+    // muestra si es de persona natural (no NIT) y no está vacío.
+    private static (string Name, string Document) GetDemandanteInfo(Case c)
+    {
+        var party = c.Parties.FirstOrDefault(p => p.ProcessRole == "DEMANDANTE");
+        if (party is not null)
+        {
+            var (name, type, document) = ParsePerson(party.Person);
+            var showDocument = !string.IsNullOrWhiteSpace(document) &&
+                !string.Equals(type, "NIT", StringComparison.OrdinalIgnoreCase);
+            return (name, showDocument ? document : "");
+        }
+
+        return (c.DemandanteRole?.Name ?? "", "");
     }
 
     [HttpPost]
@@ -361,7 +422,7 @@ public class CasesController : ControllerBase
     {
         if (!string.IsNullOrWhiteSpace(entity.DriveFolderId)) return;
 
-        var defendant = entity.Parties.FirstOrDefault(p => p.ProcessRole == "DEMANDADO");
+        var defendant = GetClientParty(entity);
         var defendantName = defendant?.Person?.Split('|').FirstOrDefault()?.Trim();
 
         // "#<N° de carpeta> . <nombre del demandado>" cuando el caso tiene
@@ -450,6 +511,13 @@ public class CasesController : ControllerBase
 
     private static bool IsInsolvenciaType(string? processType) =>
         string.Equals(processType?.Trim(), InsolvenciaProcessTypeName, StringComparison.OrdinalIgnoreCase);
+
+    // En Insolvencia el Demandado queda anclado al banco (ver
+    // case-create.ts) y el cliente real es el Demandante; en el resto de
+    // casos es al revés. El export y el nombre de la carpeta de Drive deben
+    // identificar el caso por su cliente, no por el banco.
+    private static CaseParty? GetClientParty(Case c) =>
+        c.Parties.FirstOrDefault(p => p.ProcessRole == (IsInsolvenciaType(c.Process.ProcessType) ? "DEMANDANTE" : "DEMANDADO"));
 
     // r-admin ve todos los casos. Un usuario con rol(es)-demandante solo ve los
     // casos de su(s) rol(es) activos (resuelto en vivo, ver arriba) — si todos
